@@ -1,0 +1,130 @@
+name: Download a parent image, build a new one, and test it; upload the image, tags, build history line and manifest to GitHub artifacts
+
+env:
+  REGISTRY: quay.io
+  OWNER: ${{ github.repository_owner }}
+
+on:
+  workflow_call:
+    inputs:
+      parent-image:
+        description: Parent image name
+        required: true
+        type: string
+      image:
+        description: Image name
+        required: true
+        type: string
+      variant:
+        description: Variant tag prefix
+        required: false
+        type: string
+        default: default
+      runs-on:
+        description: GitHub Actions Runner image
+        required: true
+        type: string
+      timeout-minutes:
+        description: Timeout in minutes
+        required: true
+        type: number
+    secrets:
+      QUAY_USERNAME:
+        description: "Username do Docker Hub ou outro registro Docker"
+        required: true
+      QUAY_ROBOT_TOKEN:
+        description: "Token de acesso do Docker Hub ou outro registro Docker"
+        required: true
+
+jobs:
+  build-test-upload:
+    if: |
+      github.event_name != 'pull_request' || 
+      !startsWith(github.head_ref, 'release-please--')
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+
+    steps:
+      - name: Checkout Repo ⚡️
+        uses: actions/checkout@v6
+
+      - name: Create dev environment
+        uses: ./.github/actions/create-dev-env
+
+      - name: Docker meta
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.OWNER }}/${{ inputs.image }}
+          tags: |
+            type=raw,value=latest
+            type=ref,event=tag,prefix=${{ inputs.variant != 'default' && format('{0}-', inputs.variant) || '' }}
+            type=ref,event=pr,prefix=${{ inputs.variant != 'default' && format('{0}-', inputs.variant) || 'pr-' }}
+            type=sha,prefix=${{ inputs.variant != 'default' && format('{0}-', inputs.variant) || '' }}
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker
+
+      - name: Download artifact
+        if: inputs.parent-image != '' && github.event_name == 'pull_request'
+        uses: actions/download-artifact@v5
+        with:
+          name: all-spark-notebook
+          path: ${{ runner.temp }}
+
+      - name: Load image
+        if: inputs.parent-image != '' && github.event_name == 'pull_request'
+        run: |
+          docker load --input ${{ runner.temp }}/all-spark-notebook.tar
+          docker image ls -a
+
+      - name: Login to DockerHub
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.QUAY_USERNAME }}
+          password: ${{ secrets.QUAY_ROBOT_TOKEN }}
+
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: images/${{ inputs.image }}/${{ inputs.variant != 'default' && inputs.variant || '.' }}
+          push: ${{ github.event_name != 'pull_request' }}
+          load: ${{ github.event_name == 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: List images
+        run: |
+          docker image ls -a
+
+      - name: Run tests
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 -m tests.run_tests \
+            --registry ${{ env.REGISTRY }} \
+            --owner ${{ env.OWNER }} \
+            --image ${{ inputs.image }}
+        shell: bash
+
+      - name: Save image to TAR for artifacts
+        if: inputs.image == 'all-spark-notebook' && github.event_name == 'pull_request'
+        run: |
+          docker save ${{ env.REGISTRY }}/${{ env.OWNER }}/${{ inputs.image }}:latest > ${{ runner.temp }}/${{ inputs.image }}.tar
+
+      - name: Upload artifact
+        if: inputs.image == 'all-spark-notebook' && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.image }}
+          path: ${{ runner.temp }}/${{ inputs.image }}.tar
+          retention-days: 1

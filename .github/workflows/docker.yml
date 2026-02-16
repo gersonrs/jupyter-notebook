@@ -1,0 +1,102 @@
+name: Docker Stacks
+
+# [FAST_BUILD] in the PR title makes this workflow only build
+# the `jupyter/docker-stacks-foundation` and `jupyter/base-notebook` images
+# This allows to run CI faster if a full build is not required
+# This only works for a `pull_request` event and does not affect `push` to the `main` branch
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  pull_request:
+    branches:
+      - master
+      - main
+  workflow_dispatch:
+
+# https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/control-the-concurrency-of-workflows-and-jobs
+concurrency:
+  # Only cancel in-progress jobs or runs for the current workflow - matches against branch & tags
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  id-token: write
+  packages: write
+  contents: read
+  attestations: write
+
+jobs:
+  all-spark:
+    uses: ./.github/workflows/docker-build-test.yml
+    with:
+      parent-image: ""
+      image: all-spark-notebook
+      runs-on: ubuntu-24.04
+      timeout-minutes: 20
+    secrets:
+      QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+      QUAY_ROBOT_TOKEN: ${{ secrets.QUAY_ROBOT_TOKEN }}
+
+  tensorflow:
+    uses: ./.github/workflows/docker-build-test.yml
+    with:
+      parent-image: all-spark-notebook
+      image: tensorflow-notebook
+      runs-on: ubuntu-24.04
+      timeout-minutes: 15
+    needs: all-spark
+    secrets:
+      QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+      QUAY_ROBOT_TOKEN: ${{ secrets.QUAY_ROBOT_TOKEN }}
+
+  tensorflow-cuda:
+    uses: ./.github/workflows/docker-build-test.yml
+    with:
+      parent-image: all-spark-notebook
+      image: tensorflow-notebook
+      variant: cuda
+      runs-on: ubuntu-24.04
+      timeout-minutes: 25
+    needs: all-spark
+    secrets:
+      QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+      QUAY_ROBOT_TOKEN: ${{ secrets.QUAY_ROBOT_TOKEN }}
+
+  pytorch:
+    uses: ./.github/workflows/docker-build-test.yml
+    with:
+      parent-image: all-spark-notebook
+      image: pytorch-notebook
+      runs-on: ubuntu-24.04
+      timeout-minutes: 20
+    needs: all-spark
+    secrets:
+      QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+      QUAY_ROBOT_TOKEN: ${{ secrets.QUAY_ROBOT_TOKEN }}
+
+  pytorch-cuda13:
+    uses: ./.github/workflows/docker-build-test.yml
+    with:
+      parent-image: all-spark-notebook
+      image: pytorch-notebook
+      variant: cuda13
+      runs-on: ubuntu-24.04
+      timeout-minutes: 25
+    needs: all-spark
+    secrets:
+      QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+      QUAY_ROBOT_TOKEN: ${{ secrets.QUAY_ROBOT_TOKEN }}
+
+  datascience:
+    uses: ./.github/workflows/docker-build-test.yml
+    with:
+      parent-image: all-spark-notebook
+      image: datascience-notebook
+      runs-on: ubuntu-24.04
+      timeout-minutes: 25
+    needs: all-spark
+    secrets:
+      QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+      QUAY_ROBOT_TOKEN: ${{ secrets.QUAY_ROBOT_TOKEN }}
